@@ -1,0 +1,113 @@
+{
+  "id": "gymosWorkflow07",
+  "name": "07 Error Monitoring",
+  "active": false,
+  "nodes": [
+    {
+      "id": "n07-note",
+      "name": "Note n07-note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -200,
+        -240
+      ],
+      "parameters": {
+        "content": "## 07 Error Monitoring\nSet this workflow as the **Error Workflow** of every other GYM OS workflow (Workflow Settings -> Error workflow). On any failed execution it posts a scrubbed message to `POST /api/n8n/errors`, which shows up for the platform admin under Platform -> Events.",
+        "height": 180,
+        "width": 520
+      }
+    },
+    {
+      "id": "n07-trigger",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "n07-shape",
+      "name": "Shape Error Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\n// Error Trigger payload: { execution: { id, url, error: { message, stack }, lastNodeExecuted, mode }, workflow: { id, name } }\n// Only a scrubbed, truncated message is sent (no stack trace, no URLs); long digit runs (phone numbers) and bearer tokens are masked.\nconst j = $input.first().json || {};\nconst ex = j.execution || {};\nconst wf = j.workflow || {};\nconst scrub = s => String(s || '')\n  .replace(/Bearer\\s+[A-Za-z0-9._~+\\/=-]+/gi, 'Bearer [redacted]')\n  .replace(/\\b(gos|gif)_[A-Za-z0-9_-]+/g, '$1_[redacted]')\n  .replace(/\\d{10,}/g, '[number]')\n  .replace(/[\\r\\n\\t]+/g, ' ')\n  .slice(0, 500);\nreturn [{ json: { report: {\n  workflow: scrub(wf.name || 'unknown workflow'),\n  node: scrub(ex.lastNodeExecuted || 'unknown node'),\n  message: scrub((ex.error && ex.error.message) || 'Unknown error'),\n  execution_id: String(ex.id || ''),\n} } }];\n"
+      }
+    },
+    {
+      "id": "n07-report",
+      "name": "Report to GYM OS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        500,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GYMOS_BASE_URL }}/api/n8n/errors",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.report) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "GYM OS Platform Token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Shape Error Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape Error Report": {
+      "main": [
+        [
+          {
+            "node": "Report to GYM OS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "timezone": "Asia/Kolkata",
+    "executionOrder": "v1",
+    "executionTimeout": 120,
+    "errorWorkflow": "",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  },
+  "tags": []
+}

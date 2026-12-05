@@ -1,0 +1,244 @@
+{
+  "id": "gymosWorkflow06",
+  "name": "06 Membership Renewal",
+  "active": false,
+  "nodes": [
+    {
+      "id": "n06-note",
+      "name": "Note n06-note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -260,
+        -300
+      ],
+      "parameters": {
+        "content": "## 06 Membership Renewal\nRenewals (`POST /api/members/<id>/renew`) enqueue a `renewal_confirmation` message inside GYM OS and the app already tries `dispatch_soon`. This workflow is the safety net: it makes sure any queued renewal confirmation (and anything else queued) is actually sent via `POST /api/n8n/dispatch`, and logs a summary of each run.\n\nTriggers: (1) optional webhook `gymos/renewal-notify` (header-auth; body may contain `gym_id`), (2) schedule every 10 min at minute 3,13,23... (cron). Dispatch is idempotent.",
+        "height": 240,
+        "width": 640
+      }
+    },
+    {
+      "id": "n06-sched",
+      "name": "Every 10 Minutes (offset)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "3-59/10 * * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n06-webhook",
+      "name": "Renewal Notify Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        160
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gymos/renewal-notify",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "GYM OS Webhook Secret"
+        }
+      },
+      "webhookId": "gymos-renewal-webhook"
+    },
+    {
+      "id": "n06-body",
+      "name": "Build Dispatch Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        250,
+        80
+      ],
+      "parameters": {
+        "jsCode": "\n// Webhook calls may carry {\"gym_id\": <int>} to dispatch for one gym; scheduled runs dispatch for all gyms.\nconst j = $input.first().json || {};\nconst b = (j.body && typeof j.body === 'object') ? j.body : {};\nconst out = {};\nconst id = Number(b.gym_id);\nif (Number.isInteger(id) && id > 0) out.gym_id = id;\nreturn [{ json: { dispatch: out, source: j.body ? 'webhook' : 'schedule' } }];\n"
+      }
+    },
+    {
+      "id": "n06-dispatch",
+      "name": "Dispatch Renewal Messages",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        500,
+        80
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GYMOS_BASE_URL }}/api/n8n/dispatch",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.dispatch) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "GYM OS Platform Token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "n06-summary",
+      "name": "Log Dispatch Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        760,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\n// Log-friendly summary of POST /api/n8n/dispatch (counts are whatever the backend returns; unknown keys are kept).\nconst r = $input.first().json || {};\nconst c = (r.counts && typeof r.counts === 'object') ? r.counts : r;\nconst num = k => Number(c[k] || 0);\nreturn [{ json: { dispatched_at: new Date().toISOString(), sent: num('sent'), failed: num('failed'), retried: num('retried'), skipped: num('skipped'), raw: c } }];\n"
+      }
+    },
+    {
+      "id": "n06-build",
+      "name": "Build Error Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        760,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const NODE_NAME = 'Dispatch Renewal Messages';\n// Builds the body for POST /api/n8n/errors from an HTTP error-output item.\nconst j = $input.first().json || {};\nconst err = j.error || {};\nlet message = String(err.description || err.message || 'Request to GYM OS failed');\nmessage = message.replace(/\\d{10,}/g, '[number]').slice(0, 500);\nreturn [{ json: { report: { workflow: $workflow.name, node: NODE_NAME, message, execution_id: String($execution.id || '') } } }];\n"
+      }
+    },
+    {
+      "id": "n06-report",
+      "name": "Report Error",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1020,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GYMOS_BASE_URL }}/api/n8n/errors",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.report) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "GYM OS Platform Token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Every 10 Minutes (offset)": {
+      "main": [
+        [
+          {
+            "node": "Build Dispatch Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Renewal Notify Webhook": {
+      "main": [
+        [
+          {
+            "node": "Build Dispatch Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Dispatch Body": {
+      "main": [
+        [
+          {
+            "node": "Dispatch Renewal Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dispatch Renewal Messages": {
+      "main": [
+        [
+          {
+            "node": "Log Dispatch Summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Error Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Error Report": {
+      "main": [
+        [
+          {
+            "node": "Report Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "timezone": "Asia/Kolkata",
+    "executionOrder": "v1",
+    "executionTimeout": 300,
+    "errorWorkflow": "gymosWorkflow07",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  },
+  "tags": []
+}

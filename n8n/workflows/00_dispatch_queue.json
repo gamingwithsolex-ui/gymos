@@ -1,0 +1,207 @@
+{
+  "id": "gymosWorkflow00",
+  "name": "00 Dispatch Queue",
+  "active": false,
+  "nodes": [
+    {
+      "id": "n00-note",
+      "name": "Note n00-note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -200,
+        -240
+      ],
+      "parameters": {
+        "content": "## 00 Dispatch Queue\nEvery 5 minutes: `POST /api/n8n/dispatch` (all gyms) sends queued / retry-due WhatsApp messages. Dispatch is idempotent on the backend (each message row is claimed once), so overlapping runs cannot double-send.\n\nInterval is set on the Schedule Trigger node (cannot be an expression).",
+        "height": 200,
+        "width": 520
+      }
+    },
+    {
+      "id": "n00-sched",
+      "name": "Every 5 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n00-manual",
+      "name": "Manual Test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        160
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "n00-dispatch",
+      "name": "Dispatch Queued Messages",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        80
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GYMOS_BASE_URL }}/api/n8n/dispatch",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({}) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "GYM OS Platform Token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "n00-summary",
+      "name": "Summarize Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\n// Log-friendly summary of POST /api/n8n/dispatch (counts are whatever the backend returns; unknown keys are kept).\nconst r = $input.first().json || {};\nconst c = (r.counts && typeof r.counts === 'object') ? r.counts : r;\nconst num = k => Number(c[k] || 0);\nreturn [{ json: { dispatched_at: new Date().toISOString(), sent: num('sent'), failed: num('failed'), retried: num('retried'), skipped: num('skipped'), raw: c } }];\n"
+      }
+    },
+    {
+      "id": "n00-build",
+      "name": "Build Error Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const NODE_NAME = 'Dispatch Queued Messages';\n// Builds the body for POST /api/n8n/errors from an HTTP error-output item.\nconst j = $input.first().json || {};\nconst err = j.error || {};\nlet message = String(err.description || err.message || 'Request to GYM OS failed');\nmessage = message.replace(/\\d{10,}/g, '[number]').slice(0, 500);\nreturn [{ json: { report: { workflow: $workflow.name, node: NODE_NAME, message, execution_id: String($execution.id || '') } } }];\n"
+      }
+    },
+    {
+      "id": "n00-report",
+      "name": "Report Error",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        780,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GYMOS_BASE_URL }}/api/n8n/errors",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.report) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "GYM OS Platform Token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Every 5 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Dispatch Queued Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Dispatch Queued Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dispatch Queued Messages": {
+      "main": [
+        [
+          {
+            "node": "Summarize Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Error Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Error Report": {
+      "main": [
+        [
+          {
+            "node": "Report Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "timezone": "Asia/Kolkata",
+    "executionOrder": "v1",
+    "executionTimeout": 300,
+    "errorWorkflow": "gymosWorkflow07",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  },
+  "tags": []
+}

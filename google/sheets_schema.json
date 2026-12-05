@@ -1,0 +1,251 @@
+{
+  "version": 1,
+  "note": "One-way mirror: GYM OS is the source of truth; workflow 08 clears and rewrites these tabs (header row is kept). Edit data in GYM OS, not in the sheet.",
+  "sheets": [
+    {
+      "sheet": "Members",
+      "description": "Every member of the gym",
+      "columns": [
+        {
+          "name": "Member Code",
+          "type": "text",
+          "note": "Unique per gym, e.g. TG-0001"
+        },
+        {
+          "name": "Name",
+          "type": "text",
+          "note": ""
+        },
+        {
+          "name": "Phone",
+          "type": "text",
+          "note": "E.164 digits, stored as text"
+        },
+        {
+          "name": "Plan",
+          "type": "text",
+          "note": ""
+        },
+        {
+          "name": "Joining Date",
+          "type": "date",
+          "note": "YYYY-MM-DD"
+        },
+        {
+          "name": "Start Date",
+          "type": "date",
+          "note": ""
+        },
+        {
+          "name": "Expiry Date",
+          "type": "date",
+          "note": "Last valid day (inclusive)"
+        },
+        {
+          "name": "Status",
+          "type": "text",
+          "note": "active | expiring | expired"
+        },
+        {
+          "name": "Days Left",
+          "type": "number",
+          "note": "Negative when expired"
+        },
+        {
+          "name": "Total Fee",
+          "type": "number",
+          "note": "Rupees"
+        },
+        {
+          "name": "Paid",
+          "type": "number",
+          "note": "Rupees"
+        },
+        {
+          "name": "Balance",
+          "type": "number",
+          "note": "Rupees"
+        },
+        {
+          "name": "Payment Status",
+          "type": "text",
+          "note": "paid | partial | unpaid"
+        },
+        {
+          "name": "WhatsApp Opt-in",
+          "type": "text",
+          "note": "yes | no"
+        },
+        {
+          "name": "Source",
+          "type": "text",
+          "note": "manual | form | import"
+        },
+        {
+          "name": "Registered At",
+          "type": "datetime",
+          "note": "ISO 8601"
+        }
+      ]
+    },
+    {
+      "sheet": "Payments",
+      "description": "Payment ledger, newest first (last 5000)",
+      "columns": [
+        {
+          "name": "Payment ID",
+          "type": "number",
+          "note": ""
+        },
+        {
+          "name": "Date",
+          "type": "date",
+          "note": ""
+        },
+        {
+          "name": "Member Code",
+          "type": "text",
+          "note": ""
+        },
+        {
+          "name": "Member",
+          "type": "text",
+          "note": ""
+        },
+        {
+          "name": "Amount",
+          "type": "number",
+          "note": "Rupees"
+        },
+        {
+          "name": "Method",
+          "type": "text",
+          "note": "cash | upi | card | bank | other"
+        },
+        {
+          "name": "Purpose",
+          "type": "text",
+          "note": ""
+        },
+        {
+          "name": "Reference",
+          "type": "text",
+          "note": ""
+        },
+        {
+          "name": "Voided",
+          "type": "text",
+          "note": "yes when voided"
+        },
+        {
+          "name": "Recorded At",
+          "type": "datetime",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "sheet": "Membership Plans",
+      "description": "Plan catalogue",
+      "columns": [
+        {
+          "name": "Plan",
+          "type": "text",
+          "note": ""
+        },
+        {
+          "name": "Duration",
+          "type": "text",
+          "note": "e.g. 1 month"
+        },
+        {
+          "name": "Price",
+          "type": "number",
+          "note": "Rupees"
+        },
+        {
+          "name": "Active",
+          "type": "text",
+          "note": "yes | no"
+        },
+        {
+          "name": "Description",
+          "type": "text",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "sheet": "Automation Logs",
+      "description": "WhatsApp message log (last 5000), phone numbers masked",
+      "columns": [
+        {
+          "name": "ID",
+          "type": "number",
+          "note": ""
+        },
+        {
+          "name": "Created At",
+          "type": "datetime",
+          "note": ""
+        },
+        {
+          "name": "Kind",
+          "type": "text",
+          "note": "welcome | expiry_reminder | expiry_notice | payment_reminder | daily_report | renewal_confirmation"
+        },
+        {
+          "name": "Member Code",
+          "type": "text",
+          "note": ""
+        },
+        {
+          "name": "Recipient",
+          "type": "text",
+          "note": "Masked"
+        },
+        {
+          "name": "Status",
+          "type": "text",
+          "note": "queued | sent | delivered | read | failed | skipped | dead"
+        },
+        {
+          "name": "Mode",
+          "type": "text",
+          "note": "live | mock"
+        },
+        {
+          "name": "Provider Status",
+          "type": "text",
+          "note": ""
+        },
+        {
+          "name": "Attempts",
+          "type": "number",
+          "note": ""
+        },
+        {
+          "name": "Error",
+          "type": "text",
+          "note": ""
+        }
+      ]
+    },
+    {
+      "sheet": "Configuration",
+      "description": "Read-only copy of the gym's automation settings (no secrets)",
+      "columns": [
+        {
+          "name": "Setting",
+          "type": "text",
+          "note": ""
+        },
+        {
+          "name": "Value",
+          "type": "text",
+          "note": ""
+        }
+      ]
+    }
+  ]
+}

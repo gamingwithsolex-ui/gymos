@@ -1,0 +1,5 @@
+# crontab -u gymos -e      (times are server time; GYM OS itself works in each gym's own timezone)
+# 1. Nightly consistent backup, 14 copies kept
+15 2 * * *  cd /opt/gymos && .venv/bin/python scripts/backup_db.py backup --db /var/lib/gymos/gymos.db --dest /var/lib/gymos/backups --keep 14
+# 2. ONLY if you do not use n8n: run due automations every 15 minutes (same engine the n8n workflows call; safe to run twice)
+*/15 * * * * cd /opt/gymos && set -a && . ./.env.production && set +a && .venv/bin/python -m gymos.cli run-due >> /var/lib/gymos/run-due.log 2>&1

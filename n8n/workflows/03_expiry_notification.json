@@ -1,0 +1,371 @@
+{
+  "id": "gymosWorkflow03",
+  "name": "03 Expiry Notification",
+  "active": false,
+  "nodes": [
+    {
+      "id": "n03-note",
+      "name": "Note n03-note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -200,
+        -260
+      ],
+      "parameters": {
+        "content": "## 03 Expiry Notification\nQueues and sends the notice to members whose membership has expired.\n\nEvery 15 minutes: lists active (non-demo) gyms, then calls `POST /api/n8n/jobs/expiry_notices/run` once per gym with `respect_schedule: true`. GYM OS decides per gym whether the job is due (gym-local `send_time`, once per gym-local date) and is idempotent, so repeated or overlapping runs never double-send.\n\nThe 15-minute interval is set on the Schedule Trigger node (cannot be an expression).",
+        "height": 220,
+        "width": 560
+      }
+    },
+    {
+      "id": "n03-sched",
+      "name": "Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n03-manual",
+      "name": "Manual Test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        160
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "n03-gyms",
+      "name": "Get Active Gyms",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        80
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.GYMOS_BASE_URL }}/api/n8n/gyms",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "include_demo",
+              "value": "0"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "GYM OS Platform Token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "id": "n03-items",
+      "name": "Gyms to Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        80
+      ],
+      "parameters": {
+        "jsCode": "\n// GET /api/n8n/gyms returns {items:[{id,slug,name,timezone,is_demo,sheets_spreadsheet_id,sheets_enabled}]}\nconst res = $input.first().json || {};\nconst gyms = Array.isArray(res.items) ? res.items : [];\nreturn gyms.map(g => ({ json: { id: g.id, slug: g.slug, name: g.name, timezone: g.timezone } }));\n"
+      }
+    },
+    {
+      "id": "n03-loop",
+      "name": "Loop Over Gyms",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        720,
+        80
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "n03-done",
+      "name": "Done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        960,
+        -60
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "n03-run",
+      "name": "Run expiry_notices",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        120
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GYMOS_BASE_URL }}/api/n8n/jobs/expiry_notices/run",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ gym_id: $json.id, respect_schedule: true }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "GYM OS Platform Token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "n03-failed",
+      "name": "Job Failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        60
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "n03-failed-c1",
+              "leftValue": "={{ $json.status === 'failed' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n03-build",
+      "name": "Build Error Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const JOB = \"expiry_notices\";\n// Builds the body for POST /api/n8n/errors from either an HTTP error-output item or a job result with status \"failed\".\nconst j = $input.first().json || {};\nconst gym = $('Loop Over Gyms').first().json || {};\nconst err = j.error || null;\nlet message;\nif (err) {\n  message = String(err.description || err.message || 'Request to GYM OS failed');\n} else {\n  message = 'Job ' + JOB + ' failed: ' + String(j.reason || 'no reason given');\n}\nmessage = message.replace(/\\d{10,}/g, '[number]').slice(0, 500);\nreturn [{ json: { report: { workflow: $workflow.name, node: 'Run ' + JOB, message, execution_id: String($execution.id || ''), gym_id: gym.id } } }];\n"
+      }
+    },
+    {
+      "id": "n03-report",
+      "name": "Report Error",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1680,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GYMOS_BASE_URL }}/api/n8n/errors",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.report) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "GYM OS Platform Token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Every 15 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Get Active Gyms",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Get Active Gyms",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Active Gyms": {
+      "main": [
+        [
+          {
+            "node": "Gyms to Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gyms to Items": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Gyms",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Gyms": {
+      "main": [
+        [
+          {
+            "node": "Done",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run expiry_notices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run expiry_notices": {
+      "main": [
+        [
+          {
+            "node": "Job Failed?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Error Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job Failed?": {
+      "main": [
+        [
+          {
+            "node": "Build Error Report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Loop Over Gyms",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Error Report": {
+      "main": [
+        [
+          {
+            "node": "Report Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report Error": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Gyms",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "timezone": "Asia/Kolkata",
+    "executionOrder": "v1",
+    "executionTimeout": 600,
+    "errorWorkflow": "gymosWorkflow07",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  },
+  "tags": []
+}

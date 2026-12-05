@@ -1,0 +1,384 @@
+{
+  "id": "gymosWorkflow01",
+  "name": "01 New Member Registration",
+  "active": false,
+  "nodes": [
+    {
+      "id": "n01-note",
+      "name": "Note n01-note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -260,
+        -300
+      ],
+      "parameters": {
+        "content": "## 01 New Member Registration\nGoogle Form -> Apps Script -> this webhook -> `POST /api/intake/form`.\n\n* Webhook is protected by the **GYM OS Webhook Secret** header-auth credential.\n* The gym's `X-Gym-Intake-Key` arrives as a request header from that gym's Apps Script and is forwarded unchanged. It is never stored in this workflow.\n* `response_id` is forwarded so the backend can de-duplicate retries (idempotent).\n* `{\"ping\": true}` returns `pong` without creating a member (connection test).\n* Execution data is NOT saved for successful runs (it would contain member phone numbers).",
+        "height": 250,
+        "width": 620
+      }
+    },
+    {
+      "id": "n01-webhook",
+      "name": "Form Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        80
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gymos/intake",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "GYM OS Webhook Secret"
+        }
+      },
+      "webhookId": "gymos-intake-webhook"
+    },
+    {
+      "id": "n01-ping",
+      "name": "Is Ping?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        230,
+        80
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "n01-ping-c1",
+              "leftValue": "={{ $json.body && $json.body.ping === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n01-pong",
+      "name": "Respond Pong",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        470,
+        -40
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'pong' } }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "n01-build",
+      "name": "Build Intake Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        470,
+        160
+      ],
+      "parameters": {
+        "jsCode": "\n// Shapes the Google Form / Apps Script payload for POST /api/intake/form.\n// The per-gym intake key travels in the X-Gym-Intake-Key header set by that gym's Apps Script (Script Properties).\nconst item = $input.first().json || {};\nconst body = item.body || {};\nconst headers = item.headers || {};\nconst key = String(headers['x-gym-intake-key'] || '').trim();\nconst errors = [];\nif (!key) errors.push('missing X-Gym-Intake-Key header');\nconst rid = String(body.response_id || '').trim();\nif (!rid) errors.push('response_id is required');\nfor (const f of ['full_name', 'phone', 'plan']) {\n  if (!String(body[f] === undefined || body[f] === null ? '' : body[f]).trim()) errors.push(f + ' is required');\n}\nif (errors.length) return [{ json: { ok: false, error: errors.join('; ') } }];\nconst payload = {\n  response_id: rid,\n  full_name: String(body.full_name).trim(),\n  phone: String(body.phone).trim(),\n  plan: String(body.plan).trim(),\n};\nif (body.joining_date) payload.joining_date = String(body.joining_date).trim();\nif (body.amount_paid !== undefined && body.amount_paid !== null && String(body.amount_paid).trim() !== '') payload.amount_paid = body.amount_paid;\nif (typeof body.whatsapp_opt_in === 'boolean') payload.whatsapp_opt_in = body.whatsapp_opt_in;\nif (body.submitted_at) payload.submitted_at = String(body.submitted_at);\nreturn [{ json: { ok: true, intake_key: key, payload } }];\n"
+      }
+    },
+    {
+      "id": "n01-valid",
+      "name": "Valid Request?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        710,
+        160
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "n01-valid-c1",
+              "leftValue": "={{ $json.ok === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n01-badreq",
+      "name": "Respond Bad Request",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        950,
+        300
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'error', message: $json.error, retryable: false } }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "n01-post",
+      "name": "POST Intake",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        950,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GYMOS_BASE_URL }}/api/intake/form",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Gym-Intake-Key",
+              "value": "={{ $json.intake_key }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput",
+      "notes": "Idempotent on response_id (and phone+name): safe to retry. n8n retries on any error, including 4xx; the backend answers the repeats identically."
+    },
+    {
+      "id": "n01-ok",
+      "name": "Respond Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1190,
+        20
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "n01-classify",
+      "name": "Classify Failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1190,
+        220
+      ],
+      "parameters": {
+        "jsCode": "\n// Turns the failed intake call into an HTTP status for the Apps Script caller.\n// 4xx (except 408/429) = permanent (do not retry); everything else = retryable 502.\nconst j = $input.first().json || {};\nconst err = j.error || {};\nconst status = Number(err.httpCode || err.statusCode || err.status || (err.cause && err.cause.status) || j.httpCode || 0);\nconst permanent = status >= 400 && status < 500 && status !== 408 && status !== 429;\nconst message = String(err.description || err.message || j.message || 'Intake request failed').replace(/\\d{10,}/g, '[number]').slice(0, 300);\nconst httpStatus = status === 401 ? 401 : (permanent ? 422 : 502);\nreturn [{ json: { http_status: httpStatus, upstream_status: status, retryable: !permanent, message } }];\n"
+      }
+    },
+    {
+      "id": "n01-fail",
+      "name": "Respond Failure",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1430,
+        220
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'error', message: $json.message, retryable: $json.retryable } }}",
+        "options": {
+          "responseCode": "={{ $json.http_status }}"
+        }
+      }
+    },
+    {
+      "id": "n01-report",
+      "name": "Report Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1670,
+        220
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GYMOS_BASE_URL }}/api/n8n/errors",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ workflow: $workflow.name, node: 'POST Intake', message: $('Classify Failure').first().json.message, execution_id: String($execution.id || '') }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "GYM OS Platform Token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Form Webhook": {
+      "main": [
+        [
+          {
+            "node": "Is Ping?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Ping?": {
+      "main": [
+        [
+          {
+            "node": "Respond Pong",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Intake Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Intake Request": {
+      "main": [
+        [
+          {
+            "node": "Valid Request?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Request?": {
+      "main": [
+        [
+          {
+            "node": "POST Intake",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Bad Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST Intake": {
+      "main": [
+        [
+          {
+            "node": "Respond Success",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Classify Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Failure": {
+      "main": [
+        [
+          {
+            "node": "Respond Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond Failure": {
+      "main": [
+        [
+          {
+            "node": "Report Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "timezone": "Asia/Kolkata",
+    "executionOrder": "v1",
+    "executionTimeout": 120,
+    "errorWorkflow": "gymosWorkflow07",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": true
+  },
+  "tags": []
+}

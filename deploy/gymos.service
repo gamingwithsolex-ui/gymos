@@ -1,0 +1,20 @@
+# /etc/systemd/system/gymos.service   (Linux VPS install; see docs/DEPLOYMENT.md)
+[Unit]
+Description=GYM OS
+After=network.target
+
+[Service]
+User=gymos
+WorkingDirectory=/opt/gymos
+EnvironmentFile=/opt/gymos/.env.production
+ExecStartPre=/opt/gymos/.venv/bin/python -m gymos.cli migrate
+ExecStart=/opt/gymos/.venv/bin/gunicorn wsgi:app --bind 127.0.0.1:8080 --workers 1 --threads 8 --timeout 60
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/gymos
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

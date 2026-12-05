@@ -1,0 +1,636 @@
+{
+  "id": "gymosWorkflow08",
+  "name": "08 Sheets Mirror",
+  "active": false,
+  "nodes": [
+    {
+      "id": "n08-note",
+      "name": "Note n08-note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -300,
+        -340
+      ],
+      "parameters": {
+        "content": "## 08 Sheets Mirror\nEvery 30 minutes, for every gym with Sheets enabled: `GET /api/n8n/export/<dataset>` for members, payments, plans, logs and config, then **clear (keep header row) and append** into that gym's own spreadsheet tabs (see google/sheets_schema.json), then `POST /api/n8n/sheets-synced`.\n\nThe spreadsheet is a READ-ONLY mirror: it is overwritten on every run. GYM OS is the system of record.\n\nExport column names must equal the tab's header row (the Apps Script creates it). Cells are written RAW (no formulas). Successful-run execution data is not saved (contains member data).",
+        "height": 250,
+        "width": 700
+      }
+    },
+    {
+      "id": "n08-sched",
+      "name": "Every 30 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/30 * * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n08-manual",
+      "name": "Manual Test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        160
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "n08-gyms",
+      "name": "Get Active Gyms",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        80
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.GYMOS_BASE_URL }}/api/n8n/gyms",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "include_demo",
+              "value": "0"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "GYM OS Platform Token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "id": "n08-tasks",
+      "name": "Build Mirror Tasks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        80
+      ],
+      "parameters": {
+        "jsCode": "\n// One task per (gym, dataset). Only gyms with sheets enabled and a spreadsheet id are mirrored.\n// Sheet tab names must match google/sheets_schema.json (created by the Apps Script).\nconst res = $input.first().json || {};\nconst gyms = Array.isArray(res.items) ? res.items : [];\nconst datasets = [\n  { dataset: 'members',  sheet_name: 'Members' },\n  { dataset: 'payments', sheet_name: 'Payments' },\n  { dataset: 'plans',    sheet_name: 'Membership Plans' },\n  { dataset: 'logs',     sheet_name: 'Automation Logs' },\n  { dataset: 'config',   sheet_name: 'Configuration' },\n];\nconst sd = $getWorkflowStaticData('global');\nsd.mirror = {};            // per-gym running totals / failure flags for this run\nconst out = [];\nfor (const g of gyms) {\n  if (!g.sheets_enabled || !g.sheets_spreadsheet_id) continue;\n  sd.mirror[g.id] = { rows: 0, failed: false };\n  datasets.forEach((d, i) => out.push({ json: {\n    gym_id: g.id, gym_slug: g.slug, spreadsheet_id: g.sheets_spreadsheet_id,\n    dataset: d.dataset, sheet_name: d.sheet_name, is_last: i === datasets.length - 1,\n  } }));\n}\nreturn out;\n"
+      }
+    },
+    {
+      "id": "n08-loop",
+      "name": "Loop Over Tasks",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        720,
+        80
+      ],
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      }
+    },
+    {
+      "id": "n08-done",
+      "name": "Done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        960,
+        -80
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "n08-export",
+      "name": "Export Dataset",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        120
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.GYMOS_BASE_URL }}/api/n8n/export/{{ $json.dataset }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "gym_id",
+              "value": "={{ $json.gym_id }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "GYM OS Platform Token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "n08-clear",
+      "name": "Clear Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1200,
+        60
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "clear",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Loop Over Tasks').first().json.spreadsheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $('Loop Over Tasks').first().json.sheet_name }}"
+        },
+        "clear": "wholeSheet",
+        "keepFirstRow": true
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "GYM OS Google Sheets"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "n08-rows",
+      "name": "Build Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        40
+      ],
+      "parameters": {
+        "jsCode": "\n// Converts {headers:[...], rows:[[...]]} into one object per row (keys = header names, which must equal the\n// sheet's header row). Written to Sheets with cellFormat RAW, so no cell is ever interpreted as a formula.\nconst exp = $('Export Dataset').first().json || {};\nconst task = $('Loop Over Tasks').first().json;\nconst headers = Array.isArray(exp.headers) ? exp.headers : [];\nconst rows = Array.isArray(exp.rows) ? exp.rows : [];\nconst sd = $getWorkflowStaticData('global');\nif (sd.mirror && sd.mirror[task.gym_id]) sd.mirror[task.gym_id].rows += rows.length;\nif (!rows.length) return [{ json: { __empty: true } }];\nreturn rows.map(r => {\n  const o = {};\n  headers.forEach((h, i) => { const v = r[i]; o[h] = (v === null || v === undefined) ? '' : v; });\n  return { json: o };\n});\n"
+      }
+    },
+    {
+      "id": "n08-empty",
+      "name": "No Rows?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        40
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "n08-empty-c1",
+              "leftValue": "={{ $json.__empty === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n08-append",
+      "name": "Append Rows",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1920,
+        160
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Loop Over Tasks').first().json.spreadsheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $('Loop Over Tasks').first().json.sheet_name }}"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": null,
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "GYM OS Google Sheets"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "n08-prep",
+      "name": "Prepare Sync Notice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2160,
+        40
+      ],
+      "parameters": {
+        "jsCode": "\n// After the last dataset of a gym: notify GYM OS only if every dataset of that gym was written without error.\nconst task = $('Loop Over Tasks').first().json;\nconst sd = $getWorkflowStaticData('global');\nconst st = (sd.mirror && sd.mirror[task.gym_id]) || { rows: 0, failed: true };\nconst notify = task.is_last === true && st.failed === false;\nreturn [{ json: { notify, gym_id: task.gym_id, rows: st.rows } }];\n"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "n08-notify?",
+      "name": "Notify GYM OS?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        40
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "n08-notify?-c1",
+              "leftValue": "={{ $json.notify === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n08-sync",
+      "name": "Notify Sheets Synced",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        -20
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GYMOS_BASE_URL }}/api/n8n/sheets-synced",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ gym_id: $json.gym_id, rows: $json.rows }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "GYM OS Platform Token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput",
+      "executeOnce": true
+    },
+    {
+      "id": "n08-build",
+      "name": "Build Error Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        300
+      ],
+      "parameters": {
+        "jsCode": "\nconst j = $input.first().json || {};\nconst task = $('Loop Over Tasks').first().json;\nconst err = j.error || {};\nconst message = ('Sheets mirror (' + task.dataset + ') failed: ' + String(err.description || err.message || 'unknown error'))\n  .replace(/\\d{10,}/g, '[number]').slice(0, 500);\nconst sd = $getWorkflowStaticData('global');\nif (sd.mirror && sd.mirror[task.gym_id]) sd.mirror[task.gym_id].failed = true;\nreturn [{ json: { report: { workflow: $workflow.name, node: 'Sheets Mirror: ' + task.dataset, message, execution_id: String($execution.id || ''), gym_id: task.gym_id } } }];\n"
+      }
+    },
+    {
+      "id": "n08-report",
+      "name": "Report Error",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1680,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GYMOS_BASE_URL }}/api/n8n/errors",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.report) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_AFTER_IMPORT",
+          "name": "GYM OS Platform Token"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Every 30 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Get Active Gyms",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Get Active Gyms",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Active Gyms": {
+      "main": [
+        [
+          {
+            "node": "Build Mirror Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Mirror Tasks": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Tasks": {
+      "main": [
+        [
+          {
+            "node": "Done",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Export Dataset",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Export Dataset": {
+      "main": [
+        [
+          {
+            "node": "Clear Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Error Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clear Sheet": {
+      "main": [
+        [
+          {
+            "node": "Build Rows",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Error Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Rows": {
+      "main": [
+        [
+          {
+            "node": "No Rows?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No Rows?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Sync Notice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Append Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Rows": {
+      "main": [
+        [
+          {
+            "node": "Prepare Sync Notice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Error Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Sync Notice": {
+      "main": [
+        [
+          {
+            "node": "Notify GYM OS?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify GYM OS?": {
+      "main": [
+        [
+          {
+            "node": "Notify Sheets Synced",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Loop Over Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Sheets Synced": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Error Report": {
+      "main": [
+        [
+          {
+            "node": "Report Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report Error": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "timezone": "Asia/Kolkata",
+    "executionOrder": "v1",
+    "executionTimeout": 900,
+    "errorWorkflow": "gymosWorkflow07",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": true
+  },
+  "tags": []
+}
